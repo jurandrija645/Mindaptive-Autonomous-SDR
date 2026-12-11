@@ -1710,7 +1710,8 @@ def _send_due_draft(draft: dict, *, manual_click: bool = False) -> str:
         lead_state = db.get_lead_state(conn, lead_id, campaign_id)
     lead_email = (lead_state["email"] if lead_state else "") or draft.get("lead_email") or ""
     to_email = draft.get("to_override") or detector.next_reply_to(thread, lead_email=lead_email)
-    send_body = compose_send_body(draft, signatures.get_signature_html(sender_email))
+    signature = signatures.for_draft(draft["signature_html"], sender_email, campaign_id)
+    send_body = compose_send_body({**draft, "signature_html": signature})
     log.info(
         "[SIG-DEBUG] _send_due_draft: draft_id=%s sender=%s stats_id=%s send_body_len=%d "
         "contains_table_tag=%s send_body_tail=%r",

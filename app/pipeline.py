@@ -126,7 +126,7 @@ def create_quick_draft(
 
     last_message = thread[-1]
     sender_email = last_sender_email(thread)
-    signature_html = signatures.get_signature_html(sender_email)
+    signature_html = signatures.get_signature_html(sender_email, lead["campaign_id"])
     log.info(
         "[SIG-DEBUG] draft creation: lead_id=%s campaign_id=%s sender=%s signature_len=%d",
         lead["id"], lead["campaign_id"], sender_email, len(signature_html or ""),
@@ -172,7 +172,7 @@ def create_manual_draft(conn, lead: dict, thread) -> int:
     draft gets, so Send/Schedule work identically once he's typed something in."""
     last_message = thread[-1]
     sender_email = last_sender_email(thread)
-    signature_html = signatures.get_signature_html(sender_email)
+    signature_html = signatures.get_signature_html(sender_email, lead["campaign_id"])
     log.info(
         "[SIG-DEBUG] draft creation: lead_id=%s campaign_id=%s sender=%s signature_len=%d",
         lead["id"], lead["campaign_id"], sender_email, len(signature_html or ""),
@@ -210,7 +210,7 @@ def _create_static_autoreply_draft(conn, lead: dict, thread, native_text: str) -
     resolved language — no Claude call at all."""
     last_message = thread[-1]
     sender_email = last_sender_email(thread)
-    signature_html = signatures.get_signature_html(sender_email)
+    signature_html = signatures.get_signature_html(sender_email, lead["campaign_id"])
     log.info(
         "[SIG-DEBUG] draft creation: lead_id=%s campaign_id=%s sender=%s signature_len=%d",
         lead["id"], lead["campaign_id"], sender_email, len(signature_html or ""),
@@ -348,7 +348,7 @@ def store_draft_result(conn, lead: dict, kind: str, thread, result, model: str |
         )
 
     sender_email = last_sender_email(thread)
-    signature_html = signatures.get_signature_html(sender_email)
+    signature_html = signatures.get_signature_html(sender_email, lead["campaign_id"])
     log.info(
         "[SIG-DEBUG] draft creation: lead_id=%s campaign_id=%s sender=%s signature_len=%d",
         lead["id"], lead["campaign_id"], sender_email, len(signature_html or ""),

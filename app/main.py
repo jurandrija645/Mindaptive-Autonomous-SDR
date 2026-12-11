@@ -292,18 +292,17 @@ def _draft_signature_html(draft, raw: list[dict]) -> str:
     the live thread's last sender first, the address stored on the draft as the
     fallback — so the preview and the outgoing email can't disagree. The stored
     signature_html wins when it has one, which is the normal case; recomputing
-    only matters for a draft created while the persona couldn't be resolved.
+    only matters for a draft created while the persona couldn't be resolved, and
+    for a podcast campaign, which always signs as The Good Part.
 
     Returns "" when no persona resolves at all, which the UI has to say out
     loud: an unsigned email is not something to discover after sending."""
     stored = draft["signature_html"] or ""
-    if stored:
-        return stored
     sender = last_sender_email(_thread_as_messages(raw)) or (draft["sender_email"] or "").strip()
-    if not sender:
+    if not sender and not stored:
         log.warning("draft %s has no resolvable sender — no signature", draft["id"])
         return ""
-    return signatures.get_signature_html(sender)
+    return signatures.for_draft(stored, sender, draft["campaign_id"])
 
 
 def _load_thread_raw(campaign_id: int, lead_id: int) -> list[dict]:

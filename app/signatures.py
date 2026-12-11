@@ -4,7 +4,7 @@ than a hand-maintained list of addresses — Andrew has 37+ rotating sending
 accounts and Mia has 50+, so keeping a static list in sync isn't realistic."""
 import logging
 
-from app import client_assets, smartlead
+from app import client_assets, db, smartlead
 from app.config import settings
 
 log = logging.getLogger("signatures")
@@ -86,7 +86,33 @@ def _guess_persona_file(email: str) -> str | None:
     return None
 
 
-def get_signature_html(sender_email: str) -> str:
+_podcast_campaigns: dict[int, bool] = {}
+
+
+def _is_podcast_campaign(campaign_id: int) -> bool:
+    """True for the podcast shorts line, whose leads know us as The Good Part.
+
+    Decided by the campaign name ("... Podcast Shorts ..."), not by the mailbox:
+    the same mailboxes sold websites before 8 Dec 2026 and those threads go on."""
+    if campaign_id not in _podcast_campaigns:
+        name = ""
+        try:
+            with db.db_session() as conn:
+                row = conn.execute(
+                    "SELECT campaign_name FROM leads_state "
+                    "WHERE campaign_id = ? AND campaign_name != '' LIMIT 1", (campaign_id,),
+                ).fetchone()
+            name = (row["campaign_name"] if row else "") or ""
+            name = name or smartlead.get_campaign(campaign_id).get("name") or ""
+        except Exception:
+            log.exception("could not read the name of campaign %s", campaign_id)
+        if not name:
+            return False  # not cached, so the next draft asks again
+        _podcast_campaigns[campaign_id] = "podcast shorts" in name.lower()
+    return _podcast_campaigns[campaign_id]
+
+
+def get_signature_html(sender_email: str, campaign_id: int | None = None) -> str:
     if not sender_email:
         log.info("[SIG-DEBUG] get_signature_html: no sender_email given, returning empty")
         return ""
@@ -101,6 +127,9 @@ def get_signature_html(sender_email: str) -> str:
     if not file:
         log.warning("[SIG-DEBUG] get_signature_html: no persona file resolved for sender=%s", email)
         return ""
+    podcast_file = f"goodpart-{file}"
+    if campaign_id and (SIGNATURES_DIR / podcast_file).exists() and _is_podcast_campaign(campaign_id):
+        file = podcast_file
     path = SIGNATURES_DIR / file
     if not path.exists():
         log.warning("[SIG-DEBUG] get_signature_html: resolved file %s does not exist at %s", file, path)
@@ -108,6 +137,15 @@ def get_signature_html(sender_email: str) -> str:
     html = path.read_text(encoding="utf-8")
     log.info("[SIG-DEBUG] get_signature_html: loaded %s (%d chars) for sender=%s", file, len(html), email)
     return html
+
+
+def for_draft(stored: str | None, sender_email: str, campaign_id: int | None) -> str:
+    """The signature a draft ships with. The campaign decides: a podcast lead always
+    gets The Good Part's, also on a draft that stored Mindaptive's before it existed.
+    Everyone else keeps the stored one, re-derived only when it is empty."""
+    if campaign_id and _is_podcast_campaign(campaign_id):
+        return get_signature_html(sender_email, campaign_id) or stored or ""
+    return stored or get_signature_html(sender_email, campaign_id)
 
 
 def all_personas() -> list[dict]:

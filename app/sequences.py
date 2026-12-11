@@ -403,7 +403,7 @@ def schedule_next(
     thread = thread or _cached_thread(conn, enrollment["lead_id"], enrollment["campaign_id"])
     last = thread[-1] if thread else None
     sender_email = detector.last_sender_email(thread) if thread else ""
-    signature_html = signatures.get_signature_html(sender_email) if sender_email else ""
+    signature_html = signatures.get_signature_html(sender_email, enrollment["campaign_id"]) if sender_email else ""
     draft_id = db.create_draft(
         conn,
         lead_id=enrollment["lead_id"],
