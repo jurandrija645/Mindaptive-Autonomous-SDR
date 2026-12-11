@@ -131,7 +131,7 @@ steps.)*
 
 Hi {{first_name}},
 
-Yes, very likely — we work with Bupa, AXA, Vitality, WPA, Aviva and most
+Yes, very likely — we work with Bupa, Vitality, WPA, Aviva and most
 other major providers. Who's yours? Once I know I can check your cover and
 run the whole claim from our side, so there's nothing for you to chase.
 

@@ -149,6 +149,15 @@ and 45-minute sports massage at the nine eligible clinics. Include `VIP8401`
 with the relevant partnership link in booking handovers. Codes are no longer
 pending. The location restrictions above still apply.
 
+**`VIP8401` works until the end of the year (Andrija, 2026-12-08).** Say so when a lead asks how
+long the code or the offer lasts. Do not promise it for January: if someone can only come in the
+new year, say the code runs until the end of the year and do not name a later date.
+
+**One code per person, no new codes (Andrija, 2026-12-08).** A lead who already used the code and
+asks for a new, replacement or reissued one (booked the wrong clinic, cancelled, missed it) gets
+no email reply. Do not offer, promise or ask Kurt for another code. This is not for someone whose
+code never worked on a first booking: that is a booking problem, handle it as one.
+
 **Direct mail, Waterloo, from 2026-11-09.** Printed pieces do not use
 `VIP8401`. `WATERLOOWORK` is the office pack (letter, poster, cards, and the
 follow-up email). `WATERLOOHOME` is the resident leaflet. Kurt says both are
@@ -211,3 +220,29 @@ If a lead rejects a clinic, never mention it as their clinic again. When
 several alternatives have been offered without a choice, say "the clinic
 that suits you". Smartlead's automated subsequences must use that generic
 wording rather than `{{nearestClinic}}`: they cannot read the latest thread.
+
+## Campaigns launched 24 Nov 2026
+
+- `4675545` (walk 0-20 min): as `4649171`; the cold email named `nearestClinic` and the walk.
+- `4675592` (walk 21-30 min): the cold email named `nearestClinic` as "our nearest clinic to
+  your office" but gave **no minutes**. Do not quote a walk time.
+- `4675598` (walk over 30 min or unknown): the cold email named **no clinic** and said only
+  "43 clinics across London, pick whichever suits you, near the office or near home". These
+  leads have **no `nearestClinic`**. Do not call any clinic their nearest or quote a walk. Ask
+  which area suits them (office or home) and offer an eligible clinic there, or say "the clinic
+  that suits you".
+- All three offer physio 45 min or sports massage 20 min (`offer` = `physio` / `massage20`),
+  same links, `VIP8401` and £4.99 fee as `4649171`.
+
+## Campaigns launched 7 and 8 Dec 2026
+
+- `4774655` (7 Dec, Microsoft leads): some cold emails named a clinic, others said only "any of
+  our 43 London clinics". Without a `nearestClinic`, do not call any clinic their nearest or quote
+  a walk; ask which area suits them.
+- `4788776` (8 Dec, Microsoft leads) and `4788777` (8 Dec, Google leads): the cold email named
+  `nearestClinic`, and gave the walk only when the lead has a `walkTime`. Step 2 offers to find a
+  clinic in another part of London, so a reply with just an area ("Clapham?") is a yes: send the
+  link and name an eligible clinic there. One version already mentions the £4.99 fee, two mention
+  that the code works until the end of the year.
+- All offer physio 45 min or sports massage 20 min (`offer` = `physio` / `massage20`), same links,
+  `VIP8401` and £4.99 fee as `4649171`.

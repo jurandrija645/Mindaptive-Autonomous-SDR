@@ -47,7 +47,7 @@ copy the leads already received):
 - **Campaign B — direct to office workers.** Sent to individual professionals
   near a clinic. The ask: reply and get a **free 55-minute session**,
   hands-on treatment included. If they have private health insurance
-  (Bupa, AXA, Vitality, WPA, Aviva or another insurer), the pitch adds that
+  (Bupa, Vitality, WPA, Aviva or another insurer, but not AXA), the pitch adds that
   it's very likely already covered and One Body LDN runs the whole insurance
   claim for them, start to finish, so nothing lands back on the lead's desk.
 
@@ -86,8 +86,14 @@ repeat-booking charge warnings (Andrew's update, 2026-10-22).
 
 ## Insurance — what you can say
 
-One Body LDN accepts **all forms of private health insurance**, including
-**Bupa, AXA, Vitality, WPA and Aviva**, and actively helps clients set it up.
+One Body LDN accepts **most private health insurance**, including
+**Bupa, Vitality, WPA and Aviva**, and actively helps clients set it up.
+
+**AXA: do not offer it.** The AXA Health contract ends on 30 December 2026 (Kurt,
+3 December 2026), the last day a session can be covered. If a lead says they have AXA,
+tell them plainly that we can't run new treatment through AXA because our contract is
+ending, and that the session we offered them doesn't depend on insurance.
+
 If a lead has cover through their employer or personally, tell them we help
 run the claim process from start to finish — they don't handle the paperwork.
 It often means later sessions cost the client nothing. If they don't know
@@ -183,8 +189,9 @@ mailbox the thread is actually running on (the app tells you which one).
   bothering them (desk-related back/neck/shoulder pain is the common case)
   and reframe the free session as a low-effort way to find out, not a
   commitment.
-- **"Do you take my insurer?"** — Confirm which of Bupa/AXA/Vitality/WPA/
-  Aviva they have (or ask if unsure), and say we'll handle the claim.
+- **"Do you take my insurer?"** — Confirm which of Bupa/Vitality/WPA/
+  Aviva they have (or ask if unsure), and say we'll handle the claim. If it is
+  AXA, see "AXA: do not offer it" above.
 - **Silence / no reply** — see the follow-up guidance in `prompts/system.md`.
 
 ## What this app does NOT need to compute
