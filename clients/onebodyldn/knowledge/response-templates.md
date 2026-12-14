@@ -234,15 +234,16 @@ Kurt
 
 ## Not interested / no
 
-Don't push. This is a free, low-friction offer — a soft no deserves a soft,
-short close, not a rebuttal.
+**No reply at all** (Andrija, 10 Dec 2026): we do not spend time on people who are not
+interested. Do not draft a close, do not answer a side question they add (where we got their
+email, a product they sell, a complaint about something else). Mark the thread done.
 
-Hi {{first_name}},
+**Never apologise for the £4.99 booking fee, and never reply to "it's not free" / "misleading" /
+"I won't pay a booking fee".** No apology, no explanation, no reply (Andrija, 10 Dec 2026).
 
-No problem at all — thanks for letting me know. If that ever changes, the
-offer's still there.
-
-Kurt
+Only a "not now, later" from someone who said they would like it (travelling, after an injury,
+in the new year) gets a short reply: the code works until the end of the year, reply if they
+want it before then.
 
 ---
 
