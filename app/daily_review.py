@@ -15,7 +15,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from app import db, prospect_contacts
-from app.auth import is_authed
+from app.auth import is_admin
 from app.config import settings
 
 router = APIRouter()
@@ -69,7 +69,9 @@ async def api_save_daily_review(request: Request):
 
 
 def _allowed(request: Request) -> bool:
-    return is_authed(request) or prospect_contacts.authorized(request)
+    # Agency only: the morning review covers every conversation and is written
+    # for the agency team, not for a client's own staff.
+    return is_admin(request) or prospect_contacts.authorized(request)
 
 
 @router.get("/api/daily-review/days")

@@ -63,7 +63,8 @@ function renderCrmLeadButton() {
     btn.addEventListener("click", () => openCrmDealFromLead(deal.id));
     return btn;
   }
-  const btn = el("button", "btn-send crm-lead-btn", "+ Add to CRM");
+  // Secondary on purpose: next to it, "Meeting booked" is the action that matters.
+  const btn = el("button", "btn-secondary crm-lead-btn", "+ Add to CRM");
   btn.type = "button";
   btn.title = "Put this lead on the CRM board, in the Meeting booked column";
   btn.addEventListener("click", async () => {

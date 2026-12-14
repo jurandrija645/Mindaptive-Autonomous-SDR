@@ -28,7 +28,21 @@ from app import booking_guard, crm, events, lead_touches, pipeline, placement, s
 from app import offer_events, prospect_contacts, site_feedback, site_visits, translator, uploads, webhook
 from app import subsequence_overview, onebody_review, daily_review
 from app.exports import sheet_export
-from app.auth import install_session_middleware, is_authed, require_auth
+from app.auth import (
+    acting_user,
+    authenticate,
+    clear_login_failures,
+    client_ip,
+    current_user,
+    install_session_middleware,
+    is_admin,
+    is_authed,
+    login_blocked,
+    note_login_failure,
+    require_admin,
+    require_auth,
+    start_session,
+)
 from app.config import settings
 from app.detector import (
     NormalizedMessage,
@@ -138,17 +152,35 @@ def favicon():
 def login_form(request: Request):
     if is_authed(request):
         return RedirectResponse(url="/dashboard", status_code=303)
-    return templates.TemplateResponse("login.html", {"request": request, "error": None})
+    return templates.TemplateResponse("login.html", {"request": request, "error": None, "username": ""})
 
 
 @app.post("/login")
-def login_submit(request: Request, password: str = Form(...)):
-    if settings.app_password and password == settings.app_password:
-        request.session["authed"] = True
-        return RedirectResponse(url="/dashboard", status_code=303)
-    return templates.TemplateResponse(
-        "login.html", {"request": request, "error": "Wrong password"}, status_code=401
-    )
+def login_submit(request: Request, password: str = Form(...), username: str = Form("")):
+    key = f"{client_ip(request)}|{(username or '').strip().lower()}"
+    if login_blocked(key):
+        log.warning("login blocked after repeated failures: %s", key)
+        return templates.TemplateResponse(
+            "login.html",
+            {"request": request, "error": "Too many attempts. Wait 15 minutes and try again.", "username": username},
+            status_code=429,
+        )
+    user = authenticate(username, password)
+    if user is None:
+        note_login_failure(key)
+        log.info("login failed: %s", key)
+        return templates.TemplateResponse(
+            "login.html",
+            {"request": request, "error": "That username and password don't match.", "username": username},
+            status_code=401,
+        )
+    clear_login_failures(key)
+    start_session(request, user)
+    if user.get("id"):
+        with db.db_session() as conn:
+            conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (db.now_iso(), user["id"]))
+    log.info("login ok: %s (%s)", user["username"], user["role"])
+    return RedirectResponse(url="/dashboard", status_code=303)
 
 
 @app.post("/logout")
@@ -173,6 +205,8 @@ def dashboard(request: Request):
             "request": request,
             "dry_run": settings.dry_run,
             "auto_send": settings.auto_send_followups,
+            "user": current_user(request),
+            "is_admin": is_admin(request),
             "priority_clinics": client_assets.priority_clinics(),
             "onebody_auto_replies": client_assets.CLIENT_DIR == client_assets.REPO_ROOT / "clients" / "onebodyldn",
         },
@@ -188,7 +222,9 @@ def dashboard(request: Request):
 # labelled with nothing to say so. One timezone for the whole app, applied at
 # this single formatting point rather than in the client, so nothing can show
 # an unconverted time by forgetting to convert it.
-ZAGREB_TZ = ZoneInfo("Europe/Zagreb")
+# DISPLAY_TIMEZONE lets a client's container show its own clock (OneBodyLDN's
+# staff are in London); unset keeps Andrew's Zagreb.
+ZAGREB_TZ = ZoneInfo(settings.display_timezone)
 
 
 def _to_zagreb(ts) -> datetime | None:
@@ -236,7 +272,7 @@ def _fmt_time_with_lead_tz(ts, tz_guess: str | None) -> str:
     defaults to Zagreb itself) and showing "(their time)" identical to the
     time already printed would just be clutter, not information."""
     base = _fmt_time(ts)
-    if not base or not tz_guess or tz_guess == "Europe/Zagreb":
+    if not base or not tz_guess or tz_guess == settings.display_timezone:
         return base
     try:
         lead_dt = _to_zagreb(ts).astimezone(ZoneInfo(tz_guess))
@@ -672,6 +708,60 @@ def api_archive(request: Request):
     return JSONResponse(_archive_payload())
 
 
+@app.get("/api/leads/search")
+def api_lead_search(request: Request, q: str = ""):
+    """Search every lead this container knows, not just the open tab, and say
+    where each one lives. A client looking for "Jane" shouldn't have to know
+    that she was archived, snoozed or is waiting in Scheduled."""
+    redirect = require_auth(request)
+    if redirect:
+        return redirect
+    q = (q or "").strip().lower()
+    if len(q) < 2:
+        return JSONResponse({"results": []})
+    like = f"%{q}%"
+    today = datetime.now(timezone.utc).date().isoformat()
+    with db.db_session() as conn:
+        rows = conn.execute(
+            """SELECT l.*,
+                      EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id = l.lead_id
+                              AND d.campaign_id = l.campaign_id AND d.status = 'scheduled') AS has_scheduled
+                 FROM leads_state l
+                WHERE lower(coalesce(l.name, '')) LIKE ? OR lower(coalesce(l.email, '')) LIKE ?
+                   OR lower(coalesce(l.company, '')) LIKE ?
+                ORDER BY coalesce(l.last_message_at, '') DESC
+                LIMIT 25""",
+            (like, like, like),
+        ).fetchall()
+    results = []
+    for r in rows:
+        keys = r.keys()
+        if r["archived_at"]:
+            where, view = "Archive", "archive"
+        elif r["snooze_until"] and r["snooze_until"] > today:
+            where, view = f"Snoozed until {r['snooze_until']}", "archive"
+        elif r["has_scheduled"]:
+            where, view = "Scheduled", "scheduled"
+        elif r["category"] == "booked":
+            where, view = "Meeting booked", "inbox"
+        elif r["interested"] and r["status"] != "stopped":
+            where, view = "Inbox", "inbox"
+        else:
+            where, view = "Not in a list (follow-ups stopped)", None
+        results.append({
+            "campaign_id": r["campaign_id"],
+            "lead_id": r["lead_id"],
+            "name": r["name"] or r["email"] or "Lead",
+            "company": r["company"] if "company" in keys else None,
+            "email": r["email"],
+            "campaign_name": r["campaign_name"],
+            "category": r["category"],
+            "where": where,
+            "view": view,
+        })
+    return JSONResponse({"results": results})
+
+
 @app.get("/api/scheduled")
 def api_scheduled(request: Request):
     redirect = require_auth(request)
@@ -841,7 +931,7 @@ async def api_generate(request: Request, campaign_id: int, lead_id: int):
     body = await _json_body(request)
     steering_note = (body.get("steering_note") or "").strip() or None
     model = body.get("model") or None
-    if not models_registry.is_allowed(model):
+    if not models_registry.is_allowed(model) or not is_admin(request):
         model = None  # falls back to the dashboard-set default model
     use_web_search = body.get("use_web_search")
     if not isinstance(use_web_search, bool):
@@ -918,7 +1008,7 @@ async def api_quick_draft(request: Request, campaign_id: int, lead_id: int):
     # template localization with it. Absent/invalid falls back to the
     # "Translating templates" role (which itself defaults to the drafting model).
     model = body.get("model") or None
-    if not models_registry.is_allowed(model):
+    if not models_registry.is_allowed(model) or not is_admin(request):
         model = None
     draft_id, warning = candidates_module.quick_followup(
         campaign_id, lead_id, text, model=model
@@ -1480,7 +1570,7 @@ async def api_draft_localize(request: Request, draft_id: int):
     if not english_text.strip():
         return JSONResponse({"error": "Nothing to apply."}, status_code=400)
     model = body.get("model") or None
-    if not models_registry.is_allowed(model):
+    if not models_registry.is_allowed(model) or not is_admin(request):
         model = None  # falls back to the dashboard-set default model
 
     with db.db_session() as conn:
@@ -1520,7 +1610,7 @@ def api_auto_replies(request: Request):
 
 @app.post("/api/auto-replies")
 async def api_save_auto_replies(request: Request):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     from app import auto_replies
@@ -1547,7 +1637,7 @@ def api_followup_settings(request: Request):
 
 @app.post("/api/followup-settings")
 async def api_save_followup_settings(request: Request):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     from app import followup_settings
@@ -1585,7 +1675,7 @@ async def api_set_default_model(request: Request):
     picked (daily-scan auto-drafts, the webhook reply path, the dropdown's
     initial selection). Same setting as the Models panel's "Writing drafts"
     row; this is the dropdown's one-click shortcut to it."""
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     body = await _json_body(request)
@@ -1602,7 +1692,7 @@ async def api_set_role_model(request: Request):
     """Point one task at a model (Models panel). A null/empty model clears the
     choice, putting that task back on its fallback chain — "follows Writing
     drafts" rather than pinned to whatever drafts happen to use today."""
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     body = await _json_body(request)
@@ -1966,7 +2056,7 @@ def api_google_status(request: Request):
 
 @app.get("/oauth/google/start")
 def oauth_google_start(request: Request):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     try:
@@ -1983,7 +2073,7 @@ def oauth_google_start(request: Request):
 def oauth_google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     """Google sends the browser back here. A top-level GET navigation, so the
     lax session cookie rides along and require_auth passes as usual."""
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     expected = request.session.pop("google_oauth_state", None)
@@ -2006,7 +2096,7 @@ def oauth_google_callback(request: Request, code: str = "", state: str = "", err
 
 @app.post("/api/google/disconnect")
 def api_google_disconnect(request: Request):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     google_oauth.disconnect()
@@ -2075,6 +2165,7 @@ async def api_send(request: Request, draft_id: int):
             # `sending` and gets the 409 above before it can call Smartlead.
             "status": "sending",
             "send_error": None,
+            "sent_by": acting_user(request) or None,
         }
         # Only touch the overrides when the client actually sent the field, so a
         # client that doesn't know about recipients can't silently wipe one.
@@ -2128,6 +2219,7 @@ async def api_schedule(request: Request, draft_id: int):
             "body_html": body.get("body_html", draft["body_html"]),
             "status": "scheduled",
             "scheduled_at": dt.isoformat(),
+            "scheduled_by": acting_user(request) or None,
         }
         updates.update(_recipient_updates(body))
         updates.update(_attachment_updates(body))
@@ -2155,6 +2247,23 @@ def api_skip(request: Request, draft_id: int):
     return JSONResponse({"ok": True})
 
 
+@app.post("/api/drafts/{draft_id}/restore")
+def api_restore_draft(request: Request, draft_id: int):
+    """Undo for "Discard draft": puts a just-skipped draft back to pending,
+    unless something else has been drafted for the lead in the meantime."""
+    redirect = require_auth(request)
+    if redirect:
+        return redirect
+    with db.db_session() as conn:
+        draft = db.get_draft(conn, draft_id)
+        if draft is None or draft["status"] != "skipped":
+            return JSONResponse({"error": "This draft can't be brought back."}, status_code=409)
+        if db.has_open_draft(conn, draft["lead_id"], draft["campaign_id"]):
+            return JSONResponse({"error": "A newer draft already exists for this lead."}, status_code=409)
+        db.update_draft(conn, draft_id, status="pending")
+    return JSONResponse({"ok": True})
+
+
 @app.post("/api/drafts/{draft_id}/stop")
 def api_stop(request: Request, draft_id: int):
     redirect = require_auth(request)
@@ -2174,7 +2283,7 @@ def api_stop(request: Request, draft_id: int):
 
 @app.get("/api/deliverability-health")
 def api_deliverability_health(request: Request):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     return JSONResponse(deliverability_health.snapshot())
@@ -2182,7 +2291,7 @@ def api_deliverability_health(request: Request):
 
 @app.post("/api/deliverability-health/check")
 def api_check_deliverability_health(request: Request):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     started = deliverability_health.trigger(force_domains=True)
@@ -2194,7 +2303,7 @@ async def api_deliverability_policy(request: Request):
     """Save this client's rehab switch and stage numbers. With automation on,
     a check starts straight away so new numbers reach Smartlead now rather
     than at the next daily check."""
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     try:
@@ -2209,7 +2318,7 @@ async def api_deliverability_policy(request: Request):
 async def api_start_placement_test(request: Request):
     """Start a placement test now. Spends SmartDelivery credits. Body:
     {"emails": [...]} tests only those mailboxes; {} tests every mailbox."""
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     body = await request.json() if await request.body() else {}
@@ -2224,7 +2333,7 @@ async def api_start_placement_test(request: Request):
 @app.post("/api/deliverability-health/placement-collect")
 def api_collect_placement(request: Request):
     """Read finished placement tests and act on them now (free)."""
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     return JSONResponse(placement.run_collect_and_enforce())
@@ -2237,7 +2346,7 @@ def api_metrics(request: Request):
     "Follow-up got a reply" is a proxy: a reply-kind draft created after the
     follow-up was sent (every unanswered lead reply auto-drafts one), or the
     lead's latest message being a reply newer than the send."""
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     try:
@@ -2441,7 +2550,7 @@ def api_accounts(request: Request):
 
 @app.get("/api/campaigns")
 def api_campaigns(request: Request):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     account = accounts.get_account(request.query_params.get("account"))
@@ -2479,7 +2588,7 @@ def api_campaign_detail(request: Request, campaign_id: int):
     """Overview tab: the computed numbers only, straight from the local mirror.
     Never syncs — a first sync moves tens of MB and belongs behind the explicit
     Analyze click, not a tab switch."""
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     with db.db_session() as conn:
@@ -2547,7 +2656,7 @@ def api_campaign_detail(request: Request, campaign_id: int):
 
 @app.post("/api/campaigns/{campaign_id}/analyze")
 async def api_campaign_analyze(request: Request, campaign_id: int):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     body = await _json_body(request)
@@ -2567,7 +2676,7 @@ async def api_campaign_analyze(request: Request, campaign_id: int):
 
 @app.get("/api/campaigns/{campaign_id}/report")
 def api_campaign_report(request: Request, campaign_id: int):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     with db.db_session() as conn:
@@ -2592,7 +2701,7 @@ def api_campaign_report(request: Request, campaign_id: int):
 def api_campaign_responders(request: Request, campaign_id: int):
     """The Conversations tab: the win/loss analysis first, the raw threads under
     it so a quoted claim can be checked against what the lead actually wrote."""
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     with db.db_session() as conn:
@@ -2637,7 +2746,7 @@ def api_campaign_responders(request: Request, campaign_id: int):
 
 @app.post("/api/scan/trigger")
 def api_scan(request: Request):
-    redirect = require_auth(request)
+    redirect = require_admin(request)
     if redirect:
         return redirect
     started = scheduler.trigger_scan_in_background()

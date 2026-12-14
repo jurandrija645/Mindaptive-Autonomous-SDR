@@ -599,6 +599,8 @@ const confirm = () => true;
     def test_followup_settings_api_validates_and_saves(self):
         client = TestClient(main.app)
         with patch.object(main, "require_auth", return_value=None), patch.object(
+            main, "require_admin", return_value=None
+        ), patch.object(
             settings, "followup_wait_days", (3, 4, 6, 8)
         ), patch.object(settings, "hot_followup_wait_hours", 24):
             self.assertEqual(client.get("/api/followup-settings").json()["cadence"], [3, 4, 6, 8])

@@ -8,6 +8,19 @@ from pathlib import Path
 from app.config import settings
 
 SCHEMA = """
+-- Dashboard logins (app/auth.py, managed with `python -m app.users`).
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    username TEXT UNIQUE NOT NULL,
+    display_name TEXT,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'client')),
+    pw_hash TEXT NOT NULL,
+    disabled INTEGER NOT NULL DEFAULT 0,
+    session_version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS leads_state (
     lead_id INTEGER NOT NULL,
     campaign_id INTEGER NOT NULL,
@@ -662,6 +675,10 @@ def _migrate(conn) -> None:
         conn.execute("ALTER TABLE drafts ADD COLUMN attachments TEXT")
     if "send_error" not in draft_cols:
         conn.execute("ALTER TABLE drafts ADD COLUMN send_error TEXT")
+    # Who clicked: once clients log in themselves, "who sent this?" needs an answer.
+    for name in ("scheduled_by", "sent_by"):
+        if name not in draft_cols:
+            conn.execute(f"ALTER TABLE drafts ADD COLUMN {name} TEXT")
     # Subsequence drafts (kind='sequence'): which enrollment and step they are.
     for name in ("enrollment_id", "step_position", "sequence_step_id"):
         if name not in draft_cols:

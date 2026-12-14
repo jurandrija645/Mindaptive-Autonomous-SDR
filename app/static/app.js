@@ -1,5 +1,10 @@
 "use strict";
 
+// "admin" (the agency) or "client" (the client's own staff). Set by the
+// dashboard template from the server session. Only decides what is drawn;
+// every admin-only action is refused by the server for a client anyway.
+const IS_ADMIN = window.APP_ROLE !== "client";
+
 // The inbox statuses, in the order db.list_inbox ranks them (most urgent
 // first). Every lead row's chip/dot/border colour comes from this map, so it
 // stays the full set: reply/followup/waiting are the app's own sub-states
@@ -9,9 +14,9 @@
 // see leadCategoryLabel, which falls back to lead.smartlead_category verbatim.
 const CHIP = {
   reply: "Awaiting your reply",
-  followup: "Follow-up due",
-  auto_reply: "Auto-reply — nudge",
-  waiting: "In conversation",
+  followup: "Time to follow up",
+  auto_reply: "Out of office",
+  waiting: "Waiting on them",
   not_interested: "Not interested",
   do_not_contact: "Do not contact",
   wrong_person: "Wrong person",
@@ -506,9 +511,20 @@ function currentLead() {
   return state.leads[state.selected];
 }
 
+// A session that expired (or a user who was switched off) gets a 401 from
+// every /api route: send them to the login page instead of a cryptic error.
+function handleAuthStatus(r) {
+  if (r.status === 401) { window.location.href = "/login"; throw new Error("Please log in again."); }
+}
 async function apiGet(url, options) {
   const r = await fetch(url, options);
-  if (!r.ok) throw new Error(await r.text());
+  handleAuthStatus(r);
+  if (!r.ok) {
+    const text = await r.text();
+    let msg = text;
+    try { msg = JSON.parse(text).error || text; } catch (_) { /* plain text */ }
+    throw new Error(msg);
+  }
   return r.json();
 }
 async function apiSend(method, url, body) {
@@ -517,6 +533,7 @@ async function apiSend(method, url, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body || {}),
   });
+  handleAuthStatus(r);
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || "Request failed");
   return data;
@@ -898,10 +915,10 @@ function smartleadCategoryLabel(category) {
 }
 
 function smartleadFilterLabel(allKnown) {
-  if (state.smartleadCategoryFilter === null) return "All Smartlead statuses";
+  if (state.smartleadCategoryFilter === null) return "All lead statuses";
   const chosen = state.smartleadCategoryFilter;
   if (chosen.size === 0) return "No Smartlead statuses — nothing shown";
-  if (chosen.size >= allKnown.length) return "All Smartlead statuses";
+  if (chosen.size >= allKnown.length) return "All lead statuses";
   if (chosen.size === 1) return smartleadCategoryLabel([...chosen][0]);
   return `${chosen.size} of ${allKnown.length} Smartlead statuses`;
 }
@@ -997,7 +1014,7 @@ function setAllStatuses(on) {
 
 function statusFilterLabel() {
   const chosen = CATEGORY_ORDER.filter((c) => state.categoryFilter.has(c));
-  if (chosen.length === CATEGORY_ORDER.length) return "All statuses";
+  if (chosen.length === CATEGORY_ORDER.length) return "All next steps";
   if (chosen.length === 0) return "No statuses — nothing shown";
   if (chosen.length === 1) return CHIP[chosen[0]];
   return `${chosen.length} of ${CATEGORY_ORDER.length} statuses`;
@@ -2409,7 +2426,8 @@ function setView(view) {
   $("detail-body").hidden = true;
   $("detail-empty").hidden = false;
   showMobileList();
-  VIEW_LOADERS[view]().catch((e) => console.error(e));
+  $("search-elsewhere").hidden = true;
+  VIEW_LOADERS[view]().then(() => runSearchElsewhere()).catch((e) => console.error(e));
 }
 
 // Reuse inbox rows by lead identity. Background updates replace only changed
@@ -2425,6 +2443,32 @@ function updateListSelection() {
   const row = list.querySelector(`.lead-row[data-index="${state.selected}"]`);
   if (row && !row.classList.contains("selected")) row.classList.add("selected");
   return row;
+}
+
+// One line that answers "what needs me today?" before any list is read.
+// Counts come from every inbox lead, not the filtered view, so a filter
+// can't make the day look emptier than it is.
+function renderAttentionSummary(show) {
+  let bar = document.getElementById("attention-summary");
+  if (!bar) {
+    bar = el("div", "attention-summary");
+    bar.id = "attention-summary";
+    const head = document.querySelector(".inbox-head");
+    head.parentNode.insertBefore(bar, head.nextSibling);
+  }
+  bar.textContent = "";
+  const all = state.allLeads || [];
+  if (!show || !all.length) { bar.hidden = true; return; }
+  const count = (k) => all.filter((l) => leadCategory(l) === k).length;
+  const replies = count("reply");
+  const followups = count("followup");
+  const hot = all.filter((l) => isHot(l) && leadCategory(l) !== "booked").length;
+  const parts = [];
+  if (replies) parts.push(`<strong>${replies}</strong> waiting for your reply`);
+  if (followups) parts.push(`<strong>${followups}</strong> ready for a follow-up`);
+  if (hot) parts.push(`🔥 <strong>${hot}</strong> want to talk`);
+  bar.innerHTML = parts.length ? parts.join(" · ") : "Nothing needs you right now. 🎉";
+  bar.hidden = false;
 }
 
 function renderList() {
@@ -2444,6 +2488,7 @@ function renderList() {
   const viewLabel = archiveMode ? "Archive" : scheduledMode ? "Scheduled" : subsequenceMode ? "Subsequences" : "Inbox";
 
   $("inbox-count").textContent = `${viewLabel} (${state.leads.length})`;
+  renderAttentionSummary(inboxMode);
   $("inbox-empty").hidden = state.leads.length > 0;
   $("inbox-empty").innerHTML = archiveMode
     ? "Nothing archived or snoozed."
@@ -2455,7 +2500,7 @@ function renderList() {
     // sending Andrew off to run a rescan that would change nothing.
     : state.allLeads.length > 0
     ? "No leads match the current status filter or search."
-    : 'No leads yet. Click <strong>Rescan now</strong> — it checks every “Interested” lead and takes a couple of minutes.';
+    : "You're all caught up. New replies show up here on their own.";
 
   if (subsequenceMode) {
     const refresh = el("button", "btn-secondary", "Refresh");
@@ -2506,10 +2551,15 @@ function renderList() {
     row.dataset.index = i;
 
     const top = el("div", "lead-top");
-    if (lead.language) top.appendChild(el("span", "lang-badge", lead.language));
+    if (lead.language && !String(lead.language).toLowerCase().startsWith("en")) top.appendChild(el("span", "lang-badge", lead.language));
     top.appendChild(el("span", "lead-name", lead.name));
     if (lead.company) top.appendChild(el("span", "lead-company", "· " + lead.company));
-    if (state.view === "inbox" && lead.has_draft) top.appendChild(el("span", "ready-dot"));
+    if (state.view === "inbox" && lead.has_draft) {
+      const dot = el("span", "ready-dot");
+      dot.title = "A draft is ready for review";
+      dot.setAttribute("aria-label", "Draft ready");
+      top.appendChild(dot);
+    }
     row.appendChild(top);
 
     // Which campaign this lead came from. It decides the niche, the language
@@ -2577,7 +2627,16 @@ function renderList() {
 
     // Reused rows can move after sorting or new replies. Read their current
     // index at click time rather than closing over the original position.
-    if (lead.lead_id && lead.campaign_id) row.addEventListener("click", () => selectLead(Number(row.dataset.index)));
+    if (lead.lead_id && lead.campaign_id) {
+      row.addEventListener("click", () => selectLead(Number(row.dataset.index)));
+      // Reachable by Tab and Enter, not only by mouse or the global arrow keys.
+      row.tabIndex = 0;
+      row.setAttribute("role", "button");
+      if (i === state.selected) row.setAttribute("aria-current", "true");
+      row.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); selectLead(Number(row.dataset.index)); }
+      });
+    }
     if (inboxMode) {
       inboxListNodes.set(key, { node: row, fingerprint });
       usedKeys.add(key);
@@ -2698,7 +2757,7 @@ function renderDetail() {
   // it's the same text twice, which is what leadCategoryLabel's fallback to
   // smartlead_category already produces for a category with no chip label.
   if (lead.smartlead_category && lead.smartlead_category !== headLabel) {
-    const badge = el("span", "smartlead-cat-badge", `Smartlead: ${lead.smartlead_category}`);
+    const badge = el("span", "smartlead-cat-badge", IS_ADMIN ? `Smartlead: ${lead.smartlead_category}` : lead.smartlead_category);
     badge.title = "The category Smartlead itself currently has this lead filed under";
     header.appendChild(badge);
   }
@@ -2742,6 +2801,7 @@ function renderDetail() {
   threadToggle.appendChild(threadCb);
   threadToggle.appendChild(document.createTextNode(" Show whole thread in English"));
   threadCb.addEventListener("change", () => setThreadLang(threadCb));
+  threadToggle.hidden = isEnglishLead(state.detail.lead);
   threadActions.appendChild(threadToggle);
   // Log a message sent somewhere other than email. It sits here, on the
   // thread itself, because that's where the question gets asked: "have I
@@ -2784,6 +2844,7 @@ function buildThreadEl() {
     cb.type = "checkbox";
     toggle.appendChild(cb);
     toggle.appendChild(document.createTextNode(" English"));
+    toggle.hidden = isEnglishLead(state.detail.lead);
     meta.appendChild(toggle);
     wrap.appendChild(meta);
     const bubble = el("div", "bubble");
@@ -3438,7 +3499,18 @@ function renderLeadActionsBar(lead) {
     return bar;
   }
 
+  // The outcome everything here works towards gets its own button, instead of
+  // being one of eighteen raw categories in a dropdown.
+  if (lead.category !== "booked") {
+    const bookedBtn = el("button", "btn-booked", "✓ Meeting booked");
+    bookedBtn.type = "button";
+    bookedBtn.title = "They booked a meeting: stop follow-ups and move them to the sales board";
+    bookedBtn.addEventListener("click", markBooked);
+    bar.appendChild(bookedBtn);
+  }
+
   const archiveBtn = el("button", "btn-secondary", "Archive");
+  archiveBtn.title = "Put this lead away. You can bring it back from Archive.";
   archiveBtn.addEventListener("click", archiveLead);
   bar.appendChild(archiveBtn);
 
@@ -3620,6 +3692,66 @@ async function setTemperature(value) {
   autoRefreshInbox().catch((e) => console.error(e));
 }
 
+// The real category name for "booked" in this account (spelling varies).
+function bookedCategoryName() {
+  const list = state.categoryList || DEFAULT_CATEGORIES;
+  return list.find((n) => normCategoryName(n) === BOOKED_CATEGORY_NORM) || "Meeting-Booked";
+}
+
+async function markBooked() {
+  const name = currentLead()?.name || "this lead";
+  if (!confirm(`Mark ${name} as booked?\n\nFollow-ups to them stop, and they move to your sales board (CRM).`)) return;
+  const lead = currentLead();
+  await changeCategory(bookedCategoryName(), { confirmed: true });
+  if (lead && lead.category === "booked") {
+    // The detail pane holds its own copy of the lead; bring it in line so the
+    // header chip and this button reflect the booking straight away.
+    if (state.detail?.lead) {
+      state.detail.lead.category = "booked";
+      state.detail.lead.archive_reason = null;
+      renderDetail();
+    }
+    toast(`🎉 ${name} marked as booked.`);
+  }
+}
+
+// What a client sees instead of every raw category: plain words, mapped onto
+// whichever spelling this account's categories actually use, plus any
+// status that starts an automatic follow-up sequence.
+const CLIENT_STATUS_CHOICES = [
+  ["Interested", "Interested"],
+  ["Not interested", "Not Interested"],
+  ["Wrong person", "Wrong Person"],
+  ["Out of office", "Out Of Office"],
+  ["Don't contact again", "Do Not Contact"],
+];
+
+function clientStatusOptions() {
+  const list = state.categoryList || DEFAULT_CATEGORIES;
+  const byNorm = new Map(list.map((n) => [normCategoryName(n), n]));
+  const out = [];
+  CLIENT_STATUS_CHOICES.forEach(([label, cat]) => {
+    // "Interested" is not one of Smartlead's custom categories, so it never
+    // appears in the account's list, but changeCategory knows it (restore).
+    const real = byNorm.get(normCategoryName(cat)) || (cat === "Interested" ? "Interested" : null);
+    if (real) out.push([label, real]);
+  });
+  Object.values(state.sequenceTriggers || {}).forEach((seq) => {
+    const real = byNorm.get(normCategoryName(seq.trigger_category)) || seq.trigger_category;
+    out.push([`Start automatic follow-ups: ${seq.name || real}`, real]);
+  });
+  return out;
+}
+
+// Translation controls are noise when the lead already writes English. An
+// unknown language counts as English for clients (their containers run with
+// language detection off and every lead is English), but not for the agency,
+// whose EU leads may simply not have been detected yet.
+function isEnglishLead(lead) {
+  const lang = String((lead && lead.language) || "").toLowerCase();
+  return lang ? lang.startsWith("en") : !IS_ADMIN;
+}
+
 function renderCategorySelect(lead) {
   const select = el("select", "cat-select");
   const current = lead && lead.smartlead_category;
@@ -3632,10 +3764,17 @@ function renderCategorySelect(lead) {
   placeholder.disabled = true;
   placeholder.selected = true;
   select.appendChild(placeholder);
-  (state.categoryList || DEFAULT_CATEGORIES).forEach((name) => {
+  const choices = IS_ADMIN
+    ? (state.categoryList || DEFAULT_CATEGORIES).map((n) => [n, n])
+    : clientStatusOptions();
+  if (!IS_ADMIN) {
+    select.title = "Change this lead's status";
+    placeholder.textContent = "Change status…";
+  }
+  choices.forEach(([label, name]) => {
     const opt = document.createElement("option");
     opt.value = name;
-    opt.textContent = name;
+    opt.textContent = label;
     select.appendChild(opt);
   });
   select.addEventListener("change", () => {
@@ -3654,7 +3793,7 @@ function normCategoryName(s) {
 }
 const BOOKED_CATEGORY_NORM = "meetingbooked";
 
-async function changeCategory(name) {
+async function changeCategory(name, { confirmed = false } = {}) {
   // A status that starts a subsequence has its own confirmation and outcome.
   const sequence = state.sequenceTriggers[normCategoryName(name)];
   if (sequence) {
@@ -3667,7 +3806,10 @@ async function changeCategory(name) {
   const consequence = restoring
     ? " This restores them to your inbox."
     : booking ? "" : " This removes them from your inbox.";
-  if (!confirm(`Set Smartlead category to "${name}"${pauseNote}?${consequence}`)) return;
+  const question = IS_ADMIN
+    ? `Set Smartlead category to "${name}"${pauseNote}?${consequence}`
+    : `Change ${currentLead()?.name || "this lead"}'s status to "${name}"?${consequence}`;
+  if (!confirmed && !confirm(question)) return;
   const { cid, lid } = currentLeadIds();
 
   if (!booking && !restoring) {
@@ -3727,7 +3869,16 @@ async function changeCategory(name) {
 
 async function archiveLead() {
   const { cid, lid } = currentLeadIds();
+  const name = currentLead()?.name || "Lead";
   await withRowRemoval(() => apiPost(`/api/leads/${cid}/${lid}/archive`, {}));
+  toast(`${name} archived.`, {
+    ms: 8000,
+    action: { label: "Undo", run: async () => {
+      await apiPost(`/api/leads/${cid}/${lid}/unarchive`, {});
+      await autoRefreshInbox();
+      toast(`${name} is back in your inbox.`);
+    } },
+  });
 }
 
 async function snoozeLead(dateStr) {
@@ -4494,7 +4645,7 @@ function renderDraftSection(body) {
     state.originalHtml = "";
     state.englishHtml = null;
     if (state.detail.generating) {
-      section.innerHTML = '<div class="loading-note"><span class="spinner"></span>Writing the draft — researching the lead, this can take a few minutes…</div>';
+      section.innerHTML = '<div class="loading-note" role="status"><span class="spinner" aria-hidden="true"></span>Writing your reply. The AI is reading the conversation and the lead\'s website, which can take a minute or two. You can open another lead meanwhile.</div>';
       body.appendChild(section);
       return;
     }
@@ -4505,10 +4656,10 @@ function renderDraftSection(body) {
     prompt.appendChild(renderQuickFollowups());
     prompt.appendChild(renderGenControls());
     const genRow = el("div", "gen-btn-row");
-    const gbtn = el("button", "btn-send", "Generate draft");
+    const gbtn = el("button", "btn-send", "✨ Write reply with AI");
     gbtn.addEventListener("click", () => generate($("gen-note-input").value));
     genRow.appendChild(gbtn);
-    const wbtn = el("button", "btn-secondary", "Write directly");
+    const wbtn = el("button", "btn-secondary", "Write it myself");
     wbtn.type = "button";
     wbtn.title = "Skip AI generation — start from a blank message";
     wbtn.addEventListener("click", composeDraft);
@@ -4518,7 +4669,9 @@ function renderDraftSection(body) {
     const input = el("input");
     input.type = "text";
     input.id = "gen-note-input";
-    input.placeholder = "Optional: steer the draft (e.g. focus on pricing objection)";
+    input.placeholder = "Optional: anything the AI should mention or avoid";
+    input.setAttribute("aria-label", "Instructions for the AI (optional)");
+    input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); gbtn.click(); } });
     note.appendChild(input);
     prompt.appendChild(note);
     section.appendChild(prompt);
@@ -4577,11 +4730,15 @@ function renderDraftSection(body) {
       "Written before the newest message in this thread — reread it above, or regenerate."));
   }
 
+  // Only worth showing when the lead writes in another language: for an
+  // English lead the "English" tab is the same email twice.
   const tabs = el("div", "edit-tabs");
-  const origTab = el("button", "edit-tab active", "Original");
+  tabs.hidden = isEnglishLead(state.detail.lead);
+  const langName = state.detail.lead.language_name || state.detail.lead.language || "";
+  const origTab = el("button", "edit-tab active", langName ? `As sent (${langName})` : "As sent");
   origTab.id = "tab-original";
   origTab.type = "button";
-  const enTab = el("button", "edit-tab", "English");
+  const enTab = el("button", "edit-tab", "English (for you to read)");
   enTab.id = "tab-english";
   enTab.type = "button";
   origTab.addEventListener("click", () => setEditMode("original"));
@@ -4622,7 +4779,9 @@ function renderDraftSection(body) {
     // Rendering nothing here used to be indistinguishable from "no signature
     // configured", so an unsigned send looked normal right up until it landed.
     box.appendChild(el("span", "status-banner warn",
-      "No signature could be resolved for this thread — this email would go out unsigned."));
+      IS_ADMIN
+        ? "No signature could be resolved for this thread — this email would go out unsigned."
+        : "This email has no signature yet. Let your Mindaptive contact know before you send it."));
   }
 
   const applyRow = el("div", "apply-row");
@@ -4633,20 +4792,28 @@ function renderDraftSection(body) {
   applyBtn.type = "button";
   applyBtn.addEventListener("click", applyEnglishEdit);
   applyRow.appendChild(applyBtn);
-  applyRow.appendChild(el("span", "muted", "Rewrites the outgoing message in the lead's language, using the model selected below."));
+  applyRow.appendChild(el("span", "muted", IS_ADMIN ? "Rewrites the outgoing message in the lead's language, using the model selected below." : "Rewrites the outgoing message in the lead's language."));
   box.appendChild(applyRow);
 
-  box.appendChild(renderQuickFollowups());
+  // "Use a template…" already sits in the action row below; a second template
+  // button here just made the card longer.
   box.appendChild(renderGenControls());
 
   box.appendChild(renderRecipients(draft));
   box.appendChild(renderAttachments(draft));
 
+  // Three groups instead of one wrapping row of eight controls: deliver it,
+  // change it, drop it. A follow-up's intended action is Schedule (next
+  // weekday morning), a reply's is Send now, so the primary styling follows.
   const actions = el("div", "actions");
-  const sendBtn = el("button", "btn-send", "Send now");
+  const deliver = el("div", "action-group action-deliver");
+  const revise = el("div", "action-group action-revise");
+  const drop = el("div", "action-group action-drop");
+  const scheduleFirst = draft.kind === "followup" || draft.kind === "sequence";
+  const sendBtn = el("button", scheduleFirst ? "btn-secondary" : "btn-send", "Send now");
   sendBtn.id = "send-btn";
-  sendBtn.addEventListener("click", () => sendDraft(draft.id));
-  actions.appendChild(sendBtn);
+  sendBtn.addEventListener("click", () => confirmThenSend(sendBtn, draft.id));
+  deliver.appendChild(sendBtn);
 
   const dt = el("input");
   dt.type = "datetime-local";
@@ -4654,40 +4821,48 @@ function renderDraftSection(body) {
   // Follow-ups arrive with a server-suggested send time (next weekday ~9am in
   // the lead's campaign timezone) so "Schedule" is one click, not a decision.
   if (draft.suggested_schedule_at) dt.value = toLocalInputValue(draft.suggested_schedule_at);
-  actions.appendChild(dt);
-  const schedBtn = el("button", "btn-secondary", "Schedule");
+  dt.setAttribute("aria-label", "Send at (your local time)");
+  dt.title = "Your local time";
+  deliver.appendChild(dt);
+  const schedBtn = el("button", scheduleFirst ? "btn-send" : "btn-secondary", "Schedule");
   schedBtn.id = "schedule-btn";
   schedBtn.addEventListener("click", () => scheduleDraft(draft.id));
-  actions.appendChild(schedBtn);
+  deliver.appendChild(schedBtn);
 
   const noteInput = el("input");
   noteInput.type = "text";
   noteInput.id = "regen-note";
   // The note is now an edit instruction against the draft on screen, not a hint
   // for a rewrite from scratch, so the placeholder says what it does.
-  noteInput.placeholder = "What to change (e.g. shorten the 2nd paragraph). Empty = new draft.";
-  actions.appendChild(noteInput);
-  const regenBtn = el("button", "btn-secondary", "Regenerate");
+  noteInput.placeholder = "Tell the AI what to change (e.g. make it shorter). Leave empty for a fresh version.";
+  noteInput.setAttribute("aria-label", "What should the AI change?");
+  revise.appendChild(noteInput);
+  const regenBtn = el("button", "btn-secondary", "Improve with AI");
   // A sequence email is Andrew's own fixed copy; regenerating would swap it for AI text.
   if (draft.sequence_label) { noteInput.hidden = true; regenBtn.hidden = true; }
   regenBtn.id = "regen-btn";
   regenBtn.title = "With an instruction: edits this draft, keeping everything else. Without one: writes a different draft.";
   regenBtn.addEventListener("click", () => generate(noteInput.value));
-  actions.appendChild(regenBtn);
+  noteInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); regenBtn.click(); } });
+  revise.appendChild(regenBtn);
 
   const templatesBtn = el("button", "btn-secondary", "Use a template…");
   templatesBtn.type = "button";
   templatesBtn.title = "Replace this draft with a pre-written template";
   templatesBtn.addEventListener("click", openTemplatesModal);
-  actions.appendChild(templatesBtn);
+  revise.appendChild(templatesBtn);
 
-  const skipBtn = el("button", "btn-secondary", "Skip");
+  const skipBtn = el("button", "btn-link", "Discard draft");
+  skipBtn.title = "Throw this draft away. The lead stays in your list and nothing is sent.";
   skipBtn.addEventListener("click", () => skipDraft(draft.id));
-  actions.appendChild(skipBtn);
+  drop.appendChild(skipBtn);
 
-  const stopBtn = el("button", "btn-danger", "Stop following up");
+  const firstName = (state.detail.lead.name || "this lead").split(" ")[0];
+  const stopBtn = el("button", "btn-link btn-link-danger", `Stop all emails to ${firstName}`);
+  stopBtn.title = "No more follow-ups to this lead, automatic or AI-written.";
   stopBtn.addEventListener("click", () => stopLead(draft.id));
-  actions.appendChild(stopBtn);
+  drop.appendChild(stopBtn);
+  actions.append(deliver, revise, drop);
 
   if (draft.status === "sending") {
     actions.querySelectorAll("button, input").forEach((control) => {
@@ -5312,17 +5487,86 @@ async function sendDraft(id) {
   }
   renderList();
   renderDetail();
+  toast(`Sent to ${state.detail.lead.name || "the lead"}. It shows in the conversation within a minute or two.`);
 }
+// Two-step send: the first click turns the button into "Confirm: send to
+// <address>" for a few seconds, the second sends. Real email to a prospect is
+// the one action here that can't be taken back, and a browser confirm() is
+// the dialog people learn to click through.
+function confirmThenSend(btn, id) {
+  if (btn.dataset.armed === "1") {
+    clearTimeout(Number(btn.dataset.timer));
+    btn.dataset.armed = "";
+    sendDraft(id);
+    return;
+  }
+  const to = (currentRecipients().to_email || state.detail.lead.email || "the lead").trim();
+  btn.dataset.label = btn.textContent;
+  btn.dataset.armed = "1";
+  btn.classList.add("is-armed");
+  btn.textContent = `Click again to send to ${to}`;
+  btn.dataset.timer = String(setTimeout(() => {
+    btn.dataset.armed = "";
+    btn.classList.remove("is-armed");
+    btn.textContent = btn.dataset.label || "Send now";
+  }, 5000));
+}
+
+// Every error used to arrive as a browser alert(): a modal box that blocks the
+// page and reads like a crash. Route them all (app.js, crm.js, review.js
+// share the global scope) to the same toast, in red, for a little longer.
+// eslint-disable-next-line no-unused-vars
+function alert(message) {
+  toast(String(message || "Something went wrong."), { kind: "error", ms: 8000 });
+}
+
+// Small, polite confirmation that something happened. Every action used to
+// end in a silent re-render, which reads as "did that work?".
+function toast(message, { kind = "ok", ms = 5000, action = null } = {}) {
+  let host = document.getElementById("toast-host");
+  if (!host) {
+    host = el("div", "toast-host");
+    host.id = "toast-host";
+    host.setAttribute("role", "status");
+    host.setAttribute("aria-live", "polite");
+    document.body.appendChild(host);
+  }
+  const t = el("div", `toast toast-${kind}`);
+  t.appendChild(el("span", null, message));
+  if (action) {
+    const b = el("button", "toast-action", action.label);
+    b.type = "button";
+    b.addEventListener("click", async () => {
+      t.remove();
+      try { await action.run(); } catch (e) { toast(e.message, { kind: "error" }); }
+    });
+    t.appendChild(b);
+  }
+  host.appendChild(t);
+  setTimeout(() => t.classList.add("is-leaving"), ms - 300);
+  setTimeout(() => t.remove(), ms);
+}
+
 async function skipDraft(id) {
   await withRowRemoval(() => apiPost(`/api/drafts/${id}/skip`, {}));
+  toast("Draft discarded. Nothing was sent.", {
+    ms: 8000,
+    action: { label: "Undo", run: async () => {
+      await apiPost(`/api/drafts/${id}/restore`, {});
+      await autoRefreshInbox();
+      toast("Draft is back.");
+    } },
+  });
 }
 async function stopLead(id) {
-  if (!confirm("Stop all automated follow-ups for this lead?")) return;
+  const name = state.detail?.lead?.name || "this lead";
+  if (!confirm(`Stop all follow-up emails to ${name}? You can still write to them by hand later.`)) return;
   await withRowRemoval(() => apiPost(`/api/drafts/${id}/stop`, {}));
+  toast(`Follow-ups stopped for ${name}.`);
 }
 async function scheduleDraft(id) {
   const at = $("schedule-at").value;
-  if (!at) { alert("Pick a date/time first."); return; }
+  if (!at) { toast("Pick a date and time first.", { kind: "error" }); $("schedule-at").focus(); return; }
   try {
     // datetime-local values are browser-local wall time with no zone marker;
     // the server treats naive timestamps as UTC, so convert explicitly here —
@@ -5335,8 +5579,10 @@ async function scheduleDraft(id) {
       ...currentAttachments(),
     });
     await withRowRemoval(async () => {});
+    const when = new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    toast(`Scheduled for ${when} (your time). You'll find it under Scheduled.`);
   } catch (e) {
-    alert("Schedule failed: " + e.message);
+    toast("Couldn't schedule: " + e.message, { kind: "error", ms: 8000 });
   }
 }
 
@@ -6275,7 +6521,7 @@ async function rescan() {
 
 // ---------- keyboard ----------
 document.addEventListener("keydown", (e) => {
-  if (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
   if (e.target && e.target.isContentEditable) return;
   if (e.key === "ArrowDown") {
     e.preventDefault();
@@ -6286,12 +6532,121 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// ---------- filters panel ----------
+const FILTER_DEFAULT_LABELS = {
+  "status-filter-label": "All next steps",
+  "campaign-filter-label": "All campaigns",
+  "smartlead-filter-label": "All lead statuses",
+};
+function activeFilterCount() {
+  let n = 0;
+  Object.entries(FILTER_DEFAULT_LABELS).forEach(([id, label]) => {
+    const node = $(id);
+    if (node && node.textContent.trim() && node.textContent.trim() !== label) n += 1;
+  });
+  if ($("date-from-input")?.value || $("date-to-input")?.value) n += 1;
+  if ($("sort-order-select") && $("sort-order-select").value !== "default") n += 1;
+  return n;
+}
+function syncFiltersToggle() {
+  const n = activeFilterCount();
+  const badge = $("filters-count");
+  if (!badge) return;
+  badge.hidden = n === 0;
+  badge.textContent = n ? String(n) : "";
+  $("filters-toggle").classList.toggle("has-active", n > 0);
+}
+function setFiltersOpen(open) {
+  $("filters-panel").hidden = !open;
+  $("filters-toggle").setAttribute("aria-expanded", String(open));
+  try { localStorage.setItem("responder.filtersOpen", open ? "1" : "0"); } catch (_) { /* private mode */ }
+}
+if ($("filters-toggle")) {
+  $("filters-toggle").addEventListener("click", () => setFiltersOpen($("filters-panel").hidden));
+  let saved = null;
+  try { saved = localStorage.getItem("responder.filtersOpen"); } catch (_) { /* private mode */ }
+  setFiltersOpen(saved === "1");
+  const watch = new MutationObserver(syncFiltersToggle);
+  Object.keys(FILTER_DEFAULT_LABELS).forEach((id) => { if ($(id)) watch.observe($(id), { childList: true, characterData: true, subtree: true }); });
+  ["date-from-input", "date-to-input", "sort-order-select"].forEach((id) => $(id)?.addEventListener("change", syncFiltersToggle));
+  $("date-range-clear-btn")?.addEventListener("click", () => setTimeout(syncFiltersToggle, 0));
+  syncFiltersToggle();
+}
+
 // ---------- search + category filter ----------
 $("lead-search").addEventListener("input", (e) => {
   state.searchQuery = e.target.value;
   clearTimeout(leadSearchTimer);
   leadSearchTimer = setTimeout(applyFilter, 120);
+  scheduleSearchElsewhere();
 });
+
+// ---------- search across every tab ----------
+// The box filters the tab you're on, which meant "no one called Jane" when
+// Jane was sitting in Archive or Scheduled. Matches from elsewhere are listed
+// under the tab's own results, each saying where it lives; a click opens it.
+let elsewhereTimer = null;
+let elsewhereSeq = 0;
+function scheduleSearchElsewhere() {
+  clearTimeout(elsewhereTimer);
+  elsewhereTimer = setTimeout(runSearchElsewhere, 300);
+}
+async function runSearchElsewhere() {
+  const box = $("search-elsewhere");
+  const q = (state.searchQuery || "").trim();
+  const seq = ++elsewhereSeq;
+  if (q.length < 2 || !["inbox", "archive", "scheduled"].includes(state.view)) {
+    box.hidden = true;
+    box.textContent = "";
+    return;
+  }
+  let results = [];
+  try {
+    results = (await apiGet(`/api/leads/search?q=${encodeURIComponent(q)}`)).results || [];
+  } catch (_) {
+    return; // the tab's own results still stand
+  }
+  if (seq !== elsewhereSeq) return;
+  // Archive and Scheduled keep their rows in state.leads only.
+  const here = new Set((state.view === "inbox" ? state.allLeads : state.leads || []).map(leadKey));
+  const viewOf = { inbox: "inbox", archive: "archive", scheduled: "scheduled" };
+  const others = results.filter((r) => !(here.has(leadKey(r)) && r.view === viewOf[state.view]));
+  box.textContent = "";
+  if (!others.length) { box.hidden = true; return; }
+  box.appendChild(el("div", "list-section", "Found in other places"));
+  others.forEach((r) => {
+    const row = el("button", "elsewhere-row");
+    row.type = "button";
+    const top = el("div", "lead-top");
+    top.appendChild(el("span", "lead-name", r.name));
+    if (r.company) top.appendChild(el("span", "lead-company", "· " + r.company));
+    row.appendChild(top);
+    row.appendChild(el("span", "elsewhere-where", r.where));
+    row.addEventListener("click", () => openSearchResult(r));
+    box.appendChild(row);
+  });
+  box.hidden = false;
+}
+
+async function openSearchResult(r) {
+  const key = leadKey(r);
+  if (r.view && r.view !== state.view) {
+    setView(r.view);
+    // The tab loads asynchronously; wait for the lead to show up in it.
+    for (let i = 0; i < 40; i++) {
+      await new Promise((res) => setTimeout(res, 150));
+      const idx = state.leads.findIndex((l) => leadKey(l) === key);
+      if (idx >= 0) { selectLead(idx); runSearchElsewhere(); return; }
+    }
+  } else if (r.view) {
+    const idx = state.leads.findIndex((l) => leadKey(l) === key);
+    if (idx >= 0) { selectLead(idx); return; }
+  }
+  // Not in any list (follow-ups stopped, not interested): open it on its own.
+  state.leads.push({ ...r, preview: r.where });
+  renderList();
+  selectLead(state.leads.length - 1);
+}
 
 $("status-filter-btn").addEventListener("click", (e) => {
   e.stopPropagation();

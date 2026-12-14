@@ -106,6 +106,9 @@ class Settings:
     # send window for scheduled follow-ups and subsequence steps, so OneBodyLDN
     # sets Europe/London; blank keeps the old Europe/Zagreb default.
     default_lead_timezone: str = os.getenv("DEFAULT_LEAD_TIMEZONE", "").strip()
+    # The clock every dashboard timestamp is shown in. A client logging into
+    # their own container should see their own time, not the agency's.
+    display_timezone: str = os.getenv("DISPLAY_TIMEZONE", "").strip() or "Europe/Zagreb"
     # After the follow-up cap is hit, quietly resurface the lead for one
     # revival touch once this many days pass with no reply. 0 disables.
     revive_after_days: int = int(os.getenv("REVIVE_AFTER_DAYS", "60"))
