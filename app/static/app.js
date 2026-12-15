@@ -3502,7 +3502,9 @@ function renderLeadActionsBar(lead) {
   // The outcome everything here works towards gets its own button, instead of
   // being one of eighteen raw categories in a dropdown.
   if (lead.category !== "booked") {
-    const bookedBtn = el("button", "btn-booked", "✓ Meeting booked");
+    // An action, not a status: a filled green "✓ Meeting booked" read as if
+    // every lead had already booked.
+    const bookedBtn = el("button", "btn-secondary btn-mark-booked", "Mark as booked");
     bookedBtn.type = "button";
     bookedBtn.title = "They booked a meeting: stop follow-ups and move them to the sales board";
     bookedBtn.addEventListener("click", markBooked);
