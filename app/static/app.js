@@ -2462,7 +2462,9 @@ function renderAttentionSummary(show) {
   const count = (k) => all.filter((l) => leadCategory(l) === k).length;
   const replies = count("reply");
   const followups = count("followup");
-  const hot = all.filter((l) => isHot(l) && leadCategory(l) !== "booked").length;
+  // Only open conversations: a lead who asked for a call last month and has
+  // since opted out is still rated hot, but no longer wants to talk.
+  const hot = all.filter((l) => isHot(l) && ["reply", "followup", "waiting"].includes(leadCategory(l))).length;
   const parts = [];
   if (replies) parts.push(`<strong>${replies}</strong> waiting for your reply`);
   if (followups) parts.push(`<strong>${followups}</strong> ready for a follow-up`);

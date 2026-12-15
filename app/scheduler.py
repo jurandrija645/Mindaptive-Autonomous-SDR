@@ -254,6 +254,25 @@ _KNOWN_CATEGORY_SLUGS = {
 }
 
 
+# Smartlead categories that close a conversation. A lead filed under one of
+# these must not sit in "Awaiting your reply". Do Not Contact and Auto-Reply
+# have their own handling and are not listed.
+_CLOSED_SMARTLEAD_CATEGORIES = {
+    "not interested", "lead done", "wrong person", "unsubscribed",
+    "lead opted out", "we opted out", "sender originated bounce", "bounced",
+}
+
+
+def _closed_smartlead_slug(sl_category_name: str | None) -> str | None:
+    """The local category for a closing Smartlead category, else None."""
+    if not sl_category_name:
+        return None
+    key = sl_category_name.strip().lower()
+    if key not in _CLOSED_SMARTLEAD_CATEGORIES:
+        return None
+    return _local_category_slug(sl_category_name)
+
+
 def _local_category_slug(sl_category_name: str) -> str:
     """A stable local key for a Smartlead category name. Known names get a
     short, readable slug (see _KNOWN_CATEGORY_SLUGS); anything else — a custom
@@ -937,6 +956,21 @@ def run_reply_catch_scan() -> None:
                                 db.sort_replied_lead(
                                     conn, row["lead_id"], campaign_id, stored_label,
                                     message_id=last.message_id,
+                                )
+                            continue
+                        # Smartlead has since filed this lead as closed (Lead
+                        # Opted Out, Not Interested, ...). The daily scan
+                        # mirrors that, and this pass used to undo it every
+                        # five minutes through mark_lead_replied, so 61 leads
+                        # who had said no sat in "Awaiting your reply". Only
+                        # on a message already judged once: a brand-new reply
+                        # gets read before a possibly stale category wins.
+                        closed = _closed_smartlead_slug(row["smartlead_category"])
+                        if closed:
+                            with db.db_session() as conn:
+                                db.upsert_lead_state(
+                                    conn, row["lead_id"], campaign_id,
+                                    category=closed, status="active",
                                 )
                             continue
                         # else: previously judged interested. category is

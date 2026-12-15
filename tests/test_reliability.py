@@ -446,6 +446,37 @@ const confirm = () => true;
                 "Do Not Contact",
             )
 
+    def test_reply_catch_keeps_a_smartlead_opted_out_lead_out_of_awaiting_reply(self):
+        # A reply already judged once, which Smartlead then filed as Lead Opted
+        # Out: the five-minute pass must not put it back under "reply".
+        with db.db_session() as conn:
+            db.upsert_lead_state(
+                conn, 20, 10, interested=1, status="awaiting_reply",
+                category="reply", smartlead_category="Lead Opted Out",
+                category_message_id="<r1>",
+            )
+        history = [
+            {"type": "SENT", "time": "2026-12-01T10:00:00Z", "message_id": "<s1>",
+             "email_body": "Hi there"},
+            {"type": "REPLY", "time": "2026-12-02T10:00:00Z", "message_id": "<r1>",
+             "email_body": "No budget for now, good luck."},
+        ]
+        with patch.object(scheduler, "_reply_campaign_batch", return_value={10}), \
+                patch.object(scheduler, "run_new_reply_poll"), \
+                patch.object(smartlead, "get_message_history_bulk",
+                             return_value={"20": {"history": history}}), \
+                patch.object(reply_classifier, "classify") as classify, \
+                patch.object(scheduler.pipeline, "create_draft") as create_draft:
+            scheduler.run_reply_catch_scan()
+        classify.assert_not_called()
+        create_draft.assert_not_called()
+        with db.db_session() as conn:
+            state = db.get_lead_state(conn, 20, 10)
+        self.assertEqual(state["category"], "opted_out")
+        self.assertEqual(state["status"], "active")
+        self.assertEqual(scheduler._closed_smartlead_slug("Interested"), None)
+        self.assertEqual(scheduler._closed_smartlead_slug("Not Interested"), "not_interested")
+
     def test_explicit_opt_out_phrases_are_deterministic_do_not_contact(self):
         phrases = (
             "stop",
