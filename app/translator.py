@@ -9,7 +9,6 @@ import hashlib
 import logging
 import re
 
-import anthropic
 from langdetect import DetectorFactory, detect
 
 from app import db

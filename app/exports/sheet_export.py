@@ -23,9 +23,7 @@ import logging
 import re
 import threading
 
-import anthropic
-
-from app import client_assets, models_registry, sheets, signatures, smartlead
+from app import ai_budget, client_assets, models_registry, sheets, signatures, smartlead
 from app.config import settings
 from app.detector import last_sender_email, normalize_thread
 from app.exports.lead_export import (
@@ -138,7 +136,7 @@ def find_linkedin(full_name: str, company: str, website: str, email: str) -> str
         "max_uses": 2,
     }]
     model = models_registry.resolve_anthropic(None)
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    client = ai_budget.client()
     try:
         messages = [{"role": "user", "content": f"Find the LinkedIn profile for — {known}"}]
         response = client.messages.create(

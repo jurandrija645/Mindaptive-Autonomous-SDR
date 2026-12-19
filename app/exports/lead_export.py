@@ -14,9 +14,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import anthropic
-
-from app import smartlead
+from app import ai_budget, smartlead
 from app.config import settings
 from app.detector import NormalizedMessage, normalize_thread
 from app.email_clean import to_plain_text
@@ -170,7 +168,7 @@ def _summarize_thread(thread: list[NormalizedMessage]) -> str:
     transcript = "\n\n".join(lines)
     if not transcript:
         return ""
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    client = ai_budget.client()
     try:
         resp = client.messages.create(
             model=settings.anthropic_translate_model,

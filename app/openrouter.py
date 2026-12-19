@@ -101,7 +101,14 @@ def complete(model: str, system: str, user_message: str, max_tokens: int = 4096)
             {"role": "system", "content": system},
             {"role": "user", "content": user_message},
         ],
+        # Ask for the real dollar cost of the call in the answer.
+        "usage": {"include": True},
     }
+    from app import ai_budget
+
+    reservation = ai_budget.reserve(
+        model, ai_budget.estimate(model, max_tokens, (system or "") + user_message)
+    )
     resp = httpx.post(
         f"{BASE_URL}/chat/completions",
         headers=_headers(),
@@ -109,8 +116,12 @@ def complete(model: str, system: str, user_message: str, max_tokens: int = 4096)
         timeout=REQUEST_TIMEOUT,
     )
     if resp.status_code >= 400:
+        ai_budget.settle(reservation, 0.0)
         raise OpenRouterError(f"OpenRouter {resp.status_code}: {resp.text[:500]}")
     data = resp.json()
+    cost = (data.get("usage") or {}).get("cost")
+    if isinstance(cost, (int, float)):
+        ai_budget.settle(reservation, cost)
     # OpenRouter surfaces upstream provider failures as a 200 with an `error`
     # object instead of `choices` — check before indexing.
     if data.get("error"):

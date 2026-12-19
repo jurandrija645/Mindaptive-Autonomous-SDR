@@ -51,7 +51,7 @@ import logging
 import re
 from dataclasses import dataclass
 
-from app import db, llm, models_registry
+from app import ai_budget, db, llm, models_registry
 from app.email_clean import to_plain_text
 
 log = logging.getLogger("lead_temperature")
@@ -287,6 +287,8 @@ def classify(message: str) -> tuple[str, str]:
             _USER.format(text=text[:_MAX_CHARS]),
             max_tokens=512,
         )
+    except ai_budget.BudgetExceeded:
+        raise  # leave the message unrated rather than storing a guess
     except Exception as exc:
         log.warning("temperature classifier failed (%s) — falling back to keywords", exc)
         return _keyword_reading(text, f"classifier unavailable ({exc.__class__.__name__})")

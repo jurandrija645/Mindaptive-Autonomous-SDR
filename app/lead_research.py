@@ -25,9 +25,7 @@ import logging
 import re
 import threading
 
-import anthropic
-
-from app import db, models_registry, pipeline
+from app import ai_budget, db, models_registry, pipeline
 from app.config import settings
 from app.thread_utils import render_thread_text
 
@@ -154,7 +152,7 @@ def research_contact(lead: dict, thread_text: str = "") -> str:
     if not settings.anthropic_api_key:
         raise RuntimeError("No ANTHROPIC_API_KEY configured.")
     model = models_registry.resolve_anthropic(None)
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    client = ai_budget.client()
     user_message = _build_prompt(lead, thread_text)
     messages = [{"role": "user", "content": user_message}]
     response = client.messages.create(

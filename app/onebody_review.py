@@ -4,9 +4,7 @@ import logging
 import re
 from html import unescape
 
-import anthropic
-
-from app import client_assets, models_registry, openrouter, writing_rules
+from app import ai_budget, client_assets, models_registry, openrouter, writing_rules
 from app.config import settings
 
 log = logging.getLogger(__name__)
@@ -147,7 +145,7 @@ def review(result, thread_text: str, lead: dict, model: str):
     if models_registry.provider_for(model) == models_registry.PROVIDER_OPENROUTER:
         text = openrouter.complete(model, system, user_message, max_tokens=16000)
     else:
-        response = anthropic.Anthropic(api_key=settings.anthropic_api_key).messages.create(
+        response = ai_budget.client().messages.create(
             model=model, max_tokens=4096,
             system=[{"type": "text", "text": system,
                      "cache_control": {"type": "ephemeral", "ttl": "1h"}}],

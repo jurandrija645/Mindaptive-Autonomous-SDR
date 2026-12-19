@@ -208,7 +208,8 @@ def dashboard(request: Request):
             "user": current_user(request),
             "is_admin": is_admin(request),
             "priority_clinics": client_assets.priority_clinics(),
-            "onebody_auto_replies": client_assets.CLIENT_DIR == client_assets.REPO_ROOT / "clients" / "onebodyldn",
+            # Automatic replies need automatic drafts; without them the switch does nothing.
+            "onebody_auto_replies": settings.auto_draft_replies and client_assets.CLIENT_DIR == client_assets.REPO_ROOT / "clients" / "onebodyldn",
         },
     )
 

@@ -10,6 +10,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from app import (
+    auto_draft,
     batch_gen, booking_guard, db, deliverability_health, detector, interested_sheet, lead_language, lead_temperature, pipeline,
     placement, reply_classifier, sequences, signatures, smartlead,
 )
@@ -1071,10 +1072,12 @@ def run_reply_catch_scan() -> None:
                             "email": row["email"],
                             "website": row["website"],
                         }
-                        log.info(
-                            "reply-catch: drafting missed reply for lead %s",
-                            row["lead_id"],
-                        )
+                    if not auto_draft.claim(campaign_id, row["lead_id"], last.message_id):
+                        continue
+                    log.info(
+                        "reply-catch: drafting missed reply for lead %s", row["lead_id"]
+                    )
+                    with db.db_session() as conn:
                         draft_id = pipeline.create_draft(conn, lead, "", "reply", thread)
                         db.upsert_lead_state(
                             conn, row["lead_id"], campaign_id, status="awaiting_reply"
@@ -1436,7 +1439,8 @@ def _process_lead(
                 conn, lead["id"], lead["campaign_id"]
             ) is not None
             if (
-                not has_open
+                settings.auto_draft_replies
+                and not has_open
                 and not in_sequence
                 and last_msg is not None
                 and not db.has_drafted_reply_to(conn, lead["id"], lead["campaign_id"], last_msg.message_id)
@@ -1500,6 +1504,12 @@ def _process_lead(
     if decision.action == detector.Action.REPLY:
         from app import onebody_review
         if onebody_review.held(lead["campaign_id"], lead["id"], last_msg.message_id):
+            return False
+        if not auto_draft.claim(lead["campaign_id"], lead["id"], last_msg.message_id):
+            with db.db_session() as conn:
+                db.upsert_lead_state(
+                    conn, lead["id"], lead["campaign_id"], status="awaiting_reply"
+                )
             return False
         log.info("drafting reply for lead %s: %s", lead["id"], decision.reason)
         with db.db_session() as conn:

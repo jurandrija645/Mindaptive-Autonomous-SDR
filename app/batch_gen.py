@@ -21,8 +21,7 @@ pipeline.store_draft_result used by interactive generation.
 """
 import logging
 
-import anthropic
-
+from app import ai_budget
 from app import (
     db, detector, drafter, lead_language, models_registry, pipeline, signatures, translator,
 )
@@ -123,7 +122,7 @@ def submit_followup_batch() -> str | None:
         log.info("batch: no batch-eligible follow-up candidates (out of %d open)", len(cands))
         return None
 
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    client = ai_budget.client()
     batch = client.messages.batches.create(requests=requests)
 
     with db.db_session() as conn:
@@ -146,7 +145,7 @@ def poll_gen_batches() -> None:
     if not pending:
         return
 
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    client = ai_budget.client()
     for row in pending:
         try:
             batch = client.messages.batches.retrieve(row["batch_id"])

@@ -1,8 +1,6 @@
 import re
 
-import anthropic
-
-from app import client_assets, models_registry, openrouter, writing_rules
+from app import ai_budget, client_assets, models_registry, openrouter, writing_rules
 from app.config import settings
 
 # Per-client when CLIENT_DIR is set, repo root otherwise (see client_assets).
@@ -358,7 +356,7 @@ def generate_draft(
             followup_stage, previous_draft,
         )
 
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    client = ai_budget.client()
 
     # Auto-reply nudges never get tools regardless of use_web_search. For
     # everything else, use_web_search=False is a hard cutoff — the tools

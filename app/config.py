@@ -51,10 +51,19 @@ class Settings:
     # Anthropic Batch API job (50% token discount, results within ~1h) so the
     # morning dashboard is a ready review queue. Generation only — sending
     # still always requires a click (unless AUTO_SEND_FOLLOWUPS is also on).
-    # Approved on-by-default by Andrew, 2026-07-19.
+    # Off since 2026-12-19: nothing is drafted unless somebody clicks.
     auto_generate_followups: bool = field(
-        default_factory=lambda: _bool("AUTO_GENERATE_FOLLOWUPS", True)
+        default_factory=lambda: _bool("AUTO_GENERATE_FOLLOWUPS", False)
     )
+    # Draft an incoming reply without a click (see app/auto_draft.py).
+    auto_draft_replies: bool = field(
+        default_factory=lambda: _bool("AUTO_DRAFT_REPLIES", False)
+    )
+    # Hard ceiling on AI spend per UTC day (see app/ai_budget.py).
+    daily_ai_budget_usd: float = float(os.getenv("DAILY_AI_BUDGET_USD", "1") or "1")
+    # Shared by all containers; blank keeps the ledger beside this one's DB.
+    ai_budget_db: str = os.getenv("AI_BUDGET_DB", "")
+    client_dir_name: str = os.path.basename(os.getenv("CLIENT_DIR", "").rstrip("/")) or "mindaptive"
 
     interested_category_name: str = os.getenv(
         "INTERESTED_CATEGORY_NAME", "Interested"

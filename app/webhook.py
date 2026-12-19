@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app import (
+    auto_draft,
     db, events, interested_sheet, lead_language, lead_temperature, pipeline, reply_classifier, scheduler,
     smartlead,
 )
@@ -735,6 +736,15 @@ def _process_reply(
 
     # generate_draft runs outside the session on purpose (see _record_incoming).
     campaign_name = payload.get("campaign_name", "")
+    if not auto_draft.claim(campaign_id, lead_id, last.message_id):
+        # Nothing is written without a click, but the reply is still announced.
+        _notify_n8n({
+            "lead_name": raw_lead.get("first_name"),
+            "lead_company": raw_lead.get("company_name"),
+            "lead_email": raw_lead.get("email"),
+            "triage_summary": to_plain_text(last.body)[:500],
+        })
+        return {"status": "ok", "note": "recorded, draft waits for a click"}
     with db.db_session() as conn:
         draft_id = pipeline.create_draft(conn, raw_lead, campaign_name, "reply", thread)
         draft = db.get_draft(conn, draft_id)
@@ -753,7 +763,8 @@ def _notify_n8n(draft: dict) -> None:
         "lead_company": draft.get("lead_company"),
         "lead_email": draft.get("lead_email"),
         "triage_summary": draft.get("triage_summary"),
-        "dashboard_url": f"{settings.public_base_url}/dashboard?draft={draft['id']}",
+        "dashboard_url": f"{settings.public_base_url}/dashboard"
+        + (f"?draft={draft['id']}" if draft.get("id") else ""),
     }
     try:
         httpx.post(settings.n8n_webhook_url, json=payload, timeout=10.0)

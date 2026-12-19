@@ -21,9 +21,7 @@ analysis.
 
 import logging
 
-import anthropic
-
-from app import models_registry, openrouter
+from app import ai_budget, models_registry, openrouter
 from app.config import settings
 
 log = logging.getLogger(__name__)
@@ -50,7 +48,7 @@ def complete(
             model, system or "", user_message, max_tokens=max_tokens
         )
 
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    client = ai_budget.client()
     kwargs: dict = {
         "model": model,
         "max_tokens": max_tokens,

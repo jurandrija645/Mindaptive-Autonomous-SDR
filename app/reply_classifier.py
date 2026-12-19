@@ -26,7 +26,7 @@ behaviour Andrew already tuned doesn't change underneath him.
 import logging
 import re
 
-from app import llm, models_registry
+from app import ai_budget, llm, models_registry
 from app.email_clean import to_plain_text
 
 log = logging.getLogger("reply_classifier")
@@ -188,6 +188,8 @@ def classify(reply_text: str, *, fail_closed: bool = False) -> tuple[str, str]:
             _USER.format(text=text[:_MAX_CHARS]),
             max_tokens=2048,
         )
+    except ai_budget.BudgetExceeded:
+        raise  # not a verdict: callers leave the message unjudged and retry free
     except Exception as exc:
         if fail_closed:
             return UNKNOWN, f"classifier unavailable ({exc.__class__.__name__})"
